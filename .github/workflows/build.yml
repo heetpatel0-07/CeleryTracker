@@ -13,6 +13,7 @@ jobs:
           mkdir -p lib
           if [ -f main.dart ]; then mv main.dart lib/; fi
           flutter create --platforms=android --project-name plate .
+          sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/><application|' android/app/src/main/AndroidManifest.xml
           flutter pub get
           flutter build apk --release
       - uses: actions/upload-artifact@v4
