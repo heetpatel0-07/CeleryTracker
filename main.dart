@@ -127,6 +127,15 @@ class _Home extends State<Home> {
   int tab = 0, meal = 0;
   DateTime date = DateTime.now();
   String query = '', cat = 'All';
+  int range = 7;
+
+  int get streak {
+    var d = DateTime.now();
+    if (day(d).isEmpty) d = DateTime(d.year, d.month, d.day - 1);
+    var n = 0;
+    while (day(d).isNotEmpty) { n++; d = DateTime(d.year, d.month, d.day - 1); }
+    return n;
+  }
 
   Widget today() {
     final eaten = total(date, 'kcal'), left = target - eaten;
@@ -170,12 +179,32 @@ class _Home extends State<Home> {
       box(context, Column(children: [
         for (var m = 0; m < 4; m++) ...[
           ListTile(contentPadding: EdgeInsets.zero, title: Text(meals[m], style: const TextStyle(fontWeight: FontWeight.bold)),
-            trailing: IconButton.filled(onPressed: () => setState(() { meal = m; tab = 1; }), icon: const Icon(Icons.add))),
+            trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+              IconButton(tooltip: 'Save as thali', icon: const Icon(Icons.bookmark_add_outlined),
+                onPressed: day(date).any((e) => e['meal'] == m) ? () {
+                  final items = [for (final e in day(date).where((e) => e['meal'] == m)) Map.of(e)];
+                  (db['thalis'] ??= []).add({'name': items.map((e) => e['name'].split(',').first).join(' + '), 'items': items});
+                  save();
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Saved to My thalis')));
+                } : null),
+              IconButton.filled(onPressed: () => setState(() { meal = m; tab = 1; }), icon: const Icon(Icons.add)),
+            ])),
           for (final e in day(date).where((e) => e['meal'] == m))
-            ListTile(dense: true, title: Text('${e['name']} × ${e['qty']}'), subtitle: Text('${(e['kcal'] * e['qty']).round()} kcal'),
+            ListTile(dense: true, onTap: () async {
+              final n = await ask(context, 'Servings', e['qty']);
+              if (n != null) { e['qty'] = n; save(); }
+            }, title: Text('${e['name']} × ${e['qty']}'), subtitle: Text('${(e['kcal'] * e['qty']).round()} kcal'),
               trailing: IconButton(icon: const Icon(Icons.close), onPressed: () { day(date).remove(e); save(); })),
         ]
       ])),
+      box(context, StreamBuilder(stream: Stream.periodic(const Duration(seconds: 30)), builder: (_, __) {
+        final start = DateTime.tryParse(db['fast'] ?? '');
+        final t = start == null ? null : DateTime.now().difference(start);
+        return ListTile(title: Text(t == null ? 'Fasting timer' : 'Fasting ${t.inHours} h ${t.inMinutes % 60} min'),
+          subtitle: Text('Logging streak: $streak days'),
+          trailing: FilledButton(onPressed: () { db['fast'] = start == null ? DateTime.now().toIso8601String() : null; save(); },
+            child: Text(start == null ? 'Start' : 'End')));
+      })),
       box(context, ListTile(title: Text('Water: $water glasses'), trailing: Row(mainAxisSize: MainAxisSize.min, children: [
         IconButton(onPressed: water > 0 ? () { db['water'][key(date)] = water - 1; save(); } : null, icon: const Icon(Icons.remove)),
         IconButton.filled(onPressed: () { db['water'][key(date)] = water + 1; save(); }, icon: const Icon(Icons.add)),
@@ -207,6 +236,14 @@ class _Home extends State<Home> {
         (db['mine'] ??= []).add([name, 'My foods', ...v]);
         save();
       }, icon: const Icon(Icons.add), label: const Text('Add your own food')),
+      for (final t in (db['thalis'] ?? [])) box(context, ListTile(
+        leading: const Icon(Icons.bookmark), title: Text(t['name']), subtitle: Text('Tap to add to ${meals[meal]}'),
+        trailing: IconButton(icon: const Icon(Icons.close), onPressed: () { db['thalis'].remove(t); save(); }),
+        onTap: () {
+          (db['log'] ??= {})[key(date)] = [...day(date), for (final e in t['items']) {...e, 'meal': meal}];
+          save();
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Added to ${meals[meal]}')));
+        })),
       for (final f in list) box(context, ListTile(contentPadding: EdgeInsets.zero, title: Text('${f[0]}'),
         subtitle: Text('Protein ${f[3]} g · Carbs ${f[4]} g · Fat ${f[5]} g'), trailing: Text('${f[2]} kcal'),
         onTap: () => foodSheet(context, f, date, meal))),
@@ -214,22 +251,35 @@ class _Home extends State<Home> {
   }
 
   Widget progress() {
-    final days = [for (var i = 6; i >= 0; i--) DateTime.now().subtract(Duration(days: i))];
+    final days = [for (var i = range - 1; i >= 0; i--) DateTime.now().subtract(Duration(days: i))];
     final w = Map<String, dynamic>.from(db['weights'] ?? {});
     final dates = w.keys.toList()..sort();
     return ListView(padding: const EdgeInsets.all(16), children: [
       title('Progress'),
+      SegmentedButton<int>(segments: const [ButtonSegment(value: 7, label: Text('7 days')), ButtonSegment(value: 30, label: Text('30 days'))],
+        selected: {range}, onSelectionChanged: (v) => setState(() => range = v.first)),
+      const SizedBox(height: 12),
       box(context, SizedBox(height: 170, child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
         for (final d in days) Expanded(child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
-          Text('${total(d, 'kcal').round()}', style: const TextStyle(fontSize: 11)),
-          Container(height: (total(d, 'kcal') / target * 110).clamp(2, 130), width: 24, color: total(d, 'kcal') > target ? amber : green),
-          Text('${d.day}'),
+          if (range == 7) Text('${total(d, 'kcal').round()}', style: const TextStyle(fontSize: 11)),
+          Container(height: (total(d, 'kcal') / target * 110).clamp(2, 130), width: range == 7 ? 24 : 6, color: total(d, 'kcal') > target ? amber : green),
+          if (range == 7) Text('${d.day}'),
         ]))
       ]))),
       FilledButton(onPressed: () async {
         final n = await ask(context, 'Weight (kg)', dates.isEmpty ? 65 : w[dates.last]);
         if (n != null) { (db['weights'] ??= {})[key(DateTime.now())] = n; save(); }
       }, child: const Text('Log weight')),
+      box(context, Column(children: [
+        title('Measurements'),
+        for (final part in ['Waist', 'Hips', 'Chest', 'Arm', 'Thigh', 'Neck'])
+          ListTile(title: Text(part), trailing: Text('${(db['body']?[part] as Map?)?.values.lastOrNull ?? '-'} cm'), onTap: () async {
+            final n = await ask(context, '$part (cm)', (db['body']?[part] as Map?)?.values.lastOrNull ?? 50);
+            if (n == null) return;
+            ((db['body'] ??= {})[part] ??= {})[key(DateTime.now())] = n;
+            save();
+          }),
+      ])),
       for (final d in dates.reversed) ListTile(title: Text('${w[d]} kg'), trailing: Text(d)),
     ]);
   }
