@@ -9,7 +9,10 @@ jobs:
         with: {distribution: temurin, java-version: "17"}
       - uses: subosito/flutter-action@v2
         with: {channel: stable}
-      - run: |
+      - env:
+          KEY_B64: ${{ secrets.KEY_B64 }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
           mkdir -p lib
           if [ -f main.dart ]; then mv main.dart lib/; fi
           flutter create --platforms=android --project-name plate .
@@ -17,7 +20,23 @@ jobs:
           flutter pub get
           echo 'android { lint { checkReleaseBuilds = false } }' >> android/app/build.gradle.kts
           echo 'allprojects { tasks.configureEach { if (name.startsWith("lintVital")) { enabled = false } } }' >> android/build.gradle.kts
-          flutter build apk --release
+          if [ -z "$KEY_B64" ] || [ -z "$KEY_PASSWORD" ]; then echo "Signing secrets are missing"; exit 1; fi
+          echo "$KEY_B64" | tr -d '[:space:]' | base64 -d > android/app/key.p12
+          cat >> android/app/build.gradle.kts <<'GRADLE'
+          android {
+              signingConfigs {
+                  create("fixed") {
+                      storeFile = file("key.p12")
+                      storeType = "PKCS12"
+                      storePassword = System.getenv("KEY_PASSWORD")
+                      keyAlias = "plate"
+                      keyPassword = System.getenv("KEY_PASSWORD")
+                  }
+              }
+              buildTypes { getByName("release") { signingConfig = signingConfigs.getByName("fixed") } }
+          }
+          GRADLE
+          flutter build apk --release --build-number=${{ github.run_number }}
       - uses: actions/upload-artifact@v4
         with:
           name: plate-apk
