@@ -5,6 +5,8 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:timezone/timezone.dart' as tz;
 import 'package:shared_preferences/shared_preferences.dart';
 
 const green = Color(0xFF247236), amber = Color(0xFFF5B63F), red = Color(0xFFE5633F);
@@ -40,6 +42,92 @@ const baseFoods = [
 ];
 
 late SharedPreferences prefs;
+final notes = FlutterLocalNotificationsPlugin();
+const noteStyle = NotificationDetails(android: AndroidNotificationDetails('reminders', 'Reminders',
+  channelDescription: 'Meal, water and weigh-in reminders', importance: Importance.high, priority: Priority.high));
+// name: [hour, minute, message]
+const reminderDefaults = {
+  'Breakfast': [8, 30, 'What did you have for breakfast?'],
+  'Lunch': [13, 30, 'Time to log your lunch'],
+  'Snacks': [17, 0, 'Had a snack? Log it'],
+  'Dinner': [20, 30, 'Time to log your dinner'],
+  'Finish your day': [21, 30, 'Check that today is complete'],
+  'Weekly weigh-in (Monday)': [8, 0, 'Log your weight for this week'],
+  'Water': [9, 0, 'Time for a glass of water'],
+};
+
+Future<void> syncReminders() async {
+  try {
+    await notes.cancelAll();
+    final set = db['rem'] as Map? ?? {};
+    var id = 0;
+    for (final r in reminderDefaults.entries) {
+      final cfg = set[r.key];
+      final water = r.key == 'Water', weekly = r.key.startsWith('Weekly');
+      // water repeats every 2 hours from 9:00 to 21:00
+      for (final h in water ? [9, 11, 13, 15, 17, 19, 21] : [cfg?['h'] ?? r.value[0]]) {
+        id++;
+        if (cfg?['on'] != true) continue;
+        final now = DateTime.now();
+        var at = DateTime(now.year, now.month, now.day, h as int, (cfg['m'] ?? r.value[1]) as int);
+        while (!at.isAfter(now) || weekly && at.weekday != DateTime.monday) {
+          at = DateTime(at.year, at.month, at.day + 1, at.hour, at.minute);
+        }
+        await notes.zonedSchedule(id: id, title: 'Plate', body: r.value[2] as String,
+          scheduledDate: tz.TZDateTime.from(at, tz.UTC), notificationDetails: noteStyle,
+          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          matchDateTimeComponents: weekly ? DateTimeComponents.dayOfWeekAndTime : DateTimeComponents.time);
+      }
+    }
+  } catch (e) {
+    debugPrint('Reminders: $e');
+  }
+}
+
+Future<bool> allowNotes() async => await notes.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+  ?.requestNotificationsPermission() ?? false;
+
+class Reminders extends StatefulWidget {
+  const Reminders({super.key});
+  @override State<Reminders> createState() => _Reminders();
+}
+class _Reminders extends State<Reminders> {
+  Future<void> put(String name, Map value) async {
+    (db['rem'] ??= {})[name] = value;
+    save();
+    setState(() {});
+    await syncReminders();
+  }
+
+  void blocked() => ScaffoldMessenger.of(context).showSnackBar(
+    const SnackBar(content: Text('Allow notifications for this app in your phone settings')));
+
+  @override Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Reminders')),
+    body: ListView(padding: const EdgeInsets.all(16), children: [
+      for (final r in reminderDefaults.entries) Builder(builder: (_) {
+        final cfg = Map.of((db['rem']?[r.key] as Map?) ?? {'on': false, 'h': r.value[0], 'm': r.value[1]});
+        return SwitchListTile(
+          title: Text(r.key),
+          subtitle: r.key == 'Water' ? const Text('Every 2 hours, 9:00 to 21:00') : Align(alignment: Alignment.centerLeft,
+            child: TextButton(onPressed: () async {
+              final t = await showTimePicker(context: context, initialTime: TimeOfDay(hour: cfg['h'], minute: cfg['m']));
+              if (t != null && mounted) await put(r.key, {...cfg, 'h': t.hour, 'm': t.minute});
+            }, child: Text(TimeOfDay(hour: cfg['h'], minute: cfg['m']).format(context)))),
+          value: cfg['on'] == true,
+          onChanged: (on) async {
+            if (on && !await allowNotes()) { if (mounted) blocked(); return; }
+            if (mounted) await put(r.key, {...cfg, 'on': on});
+          });
+      }),
+      const SizedBox(height: 16),
+      FilledButton(onPressed: () async {
+        if (!await allowNotes()) { if (mounted) blocked(); return; }
+        await notes.show(id: 99, title: 'Plate', body: 'Reminders are working', notificationDetails: noteStyle);
+      }, child: const Text('Send a test notification')),
+      const Padding(padding: EdgeInsets.all(12), child: Text('Reminders can arrive a few minutes late, to save battery.')),
+    ]));
+}
 Map<String, dynamic> db = {};
 final changed = ValueNotifier(0);
 void save() { prefs.setString('db', jsonEncode(db)); changed.value++; }
@@ -52,6 +140,12 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   prefs = await SharedPreferences.getInstance();
   db = jsonDecode(prefs.getString('db') ?? '{}');
+  try {
+    await notes.initialize(settings: const InitializationSettings(android: AndroidInitializationSettings('@mipmap/ic_launcher')));
+    await syncReminders();
+  } catch (e) {
+    debugPrint('Notifications: $e');
+  }
   runApp(ValueListenableBuilder(valueListenable: changed, builder: (_, __, ___) => MaterialApp(
     debugShowCheckedModeBanner: false,
     theme: ThemeData(colorSchemeSeed: green, scaffoldBackgroundColor: const Color(0xFFF4F6F1)),
@@ -501,6 +595,8 @@ class _Home extends State<Home> {
 
   Widget me() => ListView(padding: const EdgeInsets.all(16), children: [
     title('Me'),
+    ListTile(leading: const Icon(Icons.notifications_outlined), title: const Text('Reminders'), trailing: const Icon(Icons.chevron_right),
+      onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const Reminders()))),
     ListTile(title: const Text('Daily calorie target'), trailing: Text('$target'), onTap: () async {
       final n = await ask(context, 'Daily target (kcal)', target);
       if (n != null) { db['target'] = n.round(); save(); }
@@ -513,6 +609,7 @@ class _Home extends State<Home> {
         if (m['target'] is! int) throw const FormatException();
         db = m;
         save();
+        await syncReminders();
       } catch (_) {
         if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Clipboard has no valid backup')));
       }
@@ -522,7 +619,7 @@ class _Home extends State<Home> {
         TextButton(onPressed: () => Navigator.pop(c), child: const Text('Cancel')),
         TextButton(onPressed: () { Navigator.pop(c);
           for (final p in (db['photos'] ?? [])) { final f = File(p['path']); if (f.existsSync()) f.deleteSync(); }
-          db = {}; save(); }, child: const Text('Delete'))]))),
+          db = {}; save(); syncReminders(); }, child: const Text('Delete'))]))),
   ]);
 
   @override Widget build(BuildContext context) => Scaffold(
