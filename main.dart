@@ -155,10 +155,21 @@ Future<void> main() async {
   )));
 }
 
-Widget box(BuildContext c, Widget child) => Container(
+// Motion ideas from React Bits (CountUp, AnimatedContent), written for Flutter
+Duration motion(BuildContext c, int ms) => MediaQuery.disableAnimationsOf(c) ? Duration.zero : Duration(milliseconds: ms);
+Widget countUp(double v, TextStyle style, [String unit = '']) => Builder(builder: (c) => TweenAnimationBuilder<double>(
+  tween: Tween(begin: 0, end: v), duration: motion(c, 900), curve: Curves.easeOutCubic,
+  builder: (_, x, __) => Text('${x.round()}$unit', style: style)));
+Widget fadeIn(Widget child, [int order = 0]) => Builder(builder: (c) => TweenAnimationBuilder<double>(
+  tween: Tween(begin: 0, end: 1), duration: motion(c, 450 + order * 120),
+  curve: Interval(order * 120 / (450 + order * 120), 1, curve: Curves.easeOutCubic),
+  child: child,
+  builder: (_, t, w) => Opacity(opacity: t, child: Transform.translate(offset: Offset(0, 24 * (1 - t)), child: w))));
+
+Widget box(BuildContext c, Widget child) => fadeIn(Container(
   width: double.infinity, margin: const EdgeInsets.only(bottom: 14), padding: const EdgeInsets.all(18),
   decoration: BoxDecoration(color: Theme.of(c).colorScheme.surface, borderRadius: BorderRadius.circular(26)),
-  child: child);
+  child: child));
 Widget title(String t) => Padding(padding: const EdgeInsets.only(bottom: 12),
   child: Text(t, style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w800)));
 
@@ -385,7 +396,7 @@ class _Home extends State<Home> {
       decoration: BoxDecoration(color: col.withAlpha(30), border: Border.all(color: col.withAlpha(100)), borderRadius: BorderRadius.circular(22)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         CircleAvatar(radius: 16, backgroundColor: col, child: Icon(icon, size: 18, color: Colors.white)),
-        Text('${total(date, f).round()} g', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+        countUp(total(date, f), const TextStyle(fontSize: 22, fontWeight: FontWeight.bold), ' g'),
         Text('$n\nof ${goal.round()} g'),
         LinearProgressIndicator(value: (total(date, f) / goal).clamp(0, 1), color: col),
       ])));
@@ -402,10 +413,10 @@ class _Home extends State<Home> {
         child: DefaultTextStyle.merge(style: const TextStyle(color: Colors.white), child: Column(children: [
           Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
             Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('${left.abs().round()}', style: const TextStyle(fontSize: 52, fontWeight: FontWeight.w800)),
+              countUp(left.abs(), const TextStyle(fontSize: 52, fontWeight: FontWeight.w800, color: Colors.white)),
               Text(left < 0 ? 'kcal over' : 'kcal left'),
             ]),
-            TweenAnimationBuilder<double>(tween: Tween(end: eaten / target), duration: const Duration(milliseconds: 700),
+            TweenAnimationBuilder<double>(tween: Tween(begin: 0, end: eaten / target), duration: motion(context, 900),
               builder: (_, v, __) => Stack(alignment: Alignment.center, children: [
                 SizedBox(width: 100, height: 100, child: CircularProgressIndicator(value: v.clamp(0, 1), strokeWidth: 12, color: amber, backgroundColor: Colors.white12)),
                 Text('${(v * 100).round()}%', style: const TextStyle(fontSize: 22)),
@@ -416,7 +427,7 @@ class _Home extends State<Home> {
         ]))),
       FilledButton.icon(onPressed: scan, icon: const Icon(Icons.qr_code_scanner), label: const Text('Scan a barcode')),
       const SizedBox(height: 10),
-      Row(children: [macro('Protein', 'p', target * .25 / 4, green, Icons.egg_alt), macro('Carbs', 'c', target * .5 / 4, amber, Icons.grain), macro('Fat', 'f', target * .25 / 9, red, Icons.water_drop)]),
+      fadeIn(Row(children: [macro('Protein', 'p', target * .25 / 4, green, Icons.egg_alt), macro('Carbs', 'c', target * .5 / 4, amber, Icons.grain), macro('Fat', 'f', target * .25 / 9, red, Icons.water_drop)]), 1),
       const SizedBox(height: 14),
       box(context, Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         title('Add food'),
