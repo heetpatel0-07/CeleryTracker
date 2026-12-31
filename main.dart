@@ -76,32 +76,106 @@ class Setup extends StatefulWidget {
   @override State<Setup> createState() => _Setup();
 }
 class _Setup extends State<Setup> {
-  int goal = 0;
+  int step = 0, goal = 0, rate = 250, age = 25, cm = 170, kg = 65, want = 65;
   bool man = true;
-  double age = 25, cm = 170, kg = 65, act = 1.55;
-  Widget num_(String l, double v, String u, void Function(double) set) => ListTile(
-    title: Text(l), trailing: Text('${v.round()} $u', style: const TextStyle(fontSize: 20)),
-    onTap: () async { final n = await ask(context, l, v.round()); if (n != null) setState(() => set(n)); });
-  Widget pick<T>(T v, Map<T, String> o, void Function(T) set) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 8),
-    child: Wrap(spacing: 8, children: [for (final e in o.entries) ChoiceChip(
-      label: Text(e.value), selected: v == e.key, onSelected: (_) => setState(() => set(e.key)))]));
-  @override Widget build(BuildContext context) => Scaffold(body: SafeArea(child: ListView(padding: const EdgeInsets.all(20), children: [
-    title("Let's set your daily target"),
-    pick(goal, {-250: 'Lose weight', 0: 'Keep my weight', 250: 'Gain weight'}, (v) => goal = v),
-    pick(man, {false: 'Woman', true: 'Man'}, (v) => man = v),
-    num_('Age', age, 'years', (v) => age = v),
-    num_('Height', cm, 'cm', (v) => cm = v),
-    num_('Weight', kg, 'kg', (v) => kg = v),
-    pick(act, {1.2: 'Mostly sitting', 1.375: 'Light', 1.55: 'Moderate', 1.725: 'Hard', 1.9: 'Athlete'}, (v) => act = v),
-    FilledButton(onPressed: () {
-      final bmr = 10 * kg + 6.25 * cm - 5 * age + (man ? 5 : -161);
-      final t = ((bmr * act + goal) / 10).round() * 10;
-      db['target'] = t < (man ? 1500 : 1200) ? (man ? 1500 : 1200) : t;
-      db['weights'] = {key(DateTime.now()): kg};
-      save();
-    }, child: const Text('Continue')),
-  ])));
+  double act = 1.55, drag = 0;
+
+  int get minKg => (18.5 * cm * cm / 10000).ceil();
+  int get plan {
+    final bmr = 10 * kg + 6.25 * cm - 5 * age + (man ? 5 : -161);
+    final t = ((bmr * act + goal * rate) / 10).round() * 10;
+    final low = man ? 1500 : 1200;
+    return t < low ? low : t;
+  }
+
+  Widget opt(IconData icon, String name, String sub, bool on, VoidCallback tap) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: GestureDetector(onTap: () => setState(tap), child: AnimatedContainer(
+      duration: const Duration(milliseconds: 200), padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(color: on ? const Color(0xFFD5F0D7) : Colors.white,
+        borderRadius: BorderRadius.circular(24), border: Border.all(color: on ? green : const Color(0xFFE2E8E0), width: 2)),
+      child: Row(children: [
+        CircleAvatar(radius: 24, backgroundColor: on ? green : const Color(0xFFEDF2EB), child: Icon(icon, color: on ? Colors.white : Colors.black54)),
+        const SizedBox(width: 14),
+        Expanded(child: Text(sub.isEmpty ? name : '$name\n$sub', style: const TextStyle(color: Colors.black87, fontWeight: FontWeight.w600))),
+        if (on) const Icon(Icons.check_circle, color: green),
+      ]))));
+
+  Widget ruler(int v, String unit, int min, int max, void Function(int) put) {
+    void move(int d) => setState(() => put((v + d).clamp(min, max)));
+    return Column(children: [
+      Text('$v $unit', style: const TextStyle(fontSize: 56, fontWeight: FontWeight.w800)),
+      Row(children: [
+        IconButton.outlined(onPressed: () => move(-1), icon: const Icon(Icons.remove)),
+        Expanded(child: GestureDetector(
+          onHorizontalDragUpdate: (d) {
+            drag -= d.delta.dx;
+            final n = drag ~/ 12;
+            if (n != 0) { drag -= n * 12; move(n); }
+          },
+          child: Container(height: 90, color: Colors.transparent, child: Row(mainAxisAlignment: MainAxisAlignment.spaceEvenly, crossAxisAlignment: CrossAxisAlignment.end, children: [
+            for (var i = -8; i <= 8; i++) Container(width: i == 0 ? 5 : 2, height: i == 0 ? 80 : (v + i) % 5 == 0 ? 45 : 24, color: i == 0 ? green : Colors.grey),
+          ])))),
+        IconButton.outlined(onPressed: () => move(1), icon: const Icon(Icons.add)),
+      ]),
+    ]);
+  }
+
+  void go(int d) => setState(() {
+    step += d;
+    if (step == 5 && goal == 0) step += d;
+    if (step == 5) {
+      if (goal < 0 && kg <= minKg) { goal = 0; step += d; }
+      else { want = goal < 0 ? (kg - 5).clamp(minKg, kg - 1) : kg + 5; }
+    }
+  });
+
+  void finish() {
+    db['target'] = plan;
+    db['weights'] = {key(DateTime.now()): kg};
+    if (goal != 0) db['goalKg'] = want;
+    save();
+  }
+
+  @override Widget build(BuildContext context) {
+    const names = ['What is your goal?', 'What is your sex?', 'How old are you?', 'How tall are you?', 'What do you weigh now?', 'What weight would you like to reach?', 'How active are you?', 'Your plan'];
+    final weeks = ((want - kg).abs() / (rate == 250 ? 0.25 : 0.5)).ceil();
+    final body = switch (step) {
+      0 => [
+        opt(Icons.trending_down, 'Lose weight', 'Eat a little less than you burn', goal == -1, () => goal = -1),
+        opt(Icons.arrow_forward, 'Keep my weight', 'Eat about what you burn', goal == 0, () => goal = 0),
+        opt(Icons.trending_up, 'Gain weight', 'Eat a little more than you burn', goal == 1, () => goal = 1)],
+      1 => [opt(Icons.female, 'Woman', '', !man, () => man = false), opt(Icons.male, 'Man', '', man, () => man = true)],
+      2 => [ruler(age, 'years', 18, 90, (v) => age = v), const Text('This plan is for adults.')],
+      3 => [ruler(cm, 'cm', 120, 220, (v) => cm = v)],
+      4 => [ruler(kg, 'kg', 35, 200, (v) => kg = v)],
+      5 => [
+        ruler(want, 'kg', goal < 0 ? minKg : kg + 1, goal < 0 ? kg - 1 : 220, (v) => want = v),
+        Padding(padding: const EdgeInsets.all(12), child: Text('About $weeks weeks')),
+        opt(Icons.spa, 'Gentle', 'about 0.25 kg a week', rate == 250, () => rate = 250),
+        opt(Icons.speed, 'Steady', 'about 0.5 kg a week', rate == 500, () => rate = 500)],
+      6 => [
+        for (final a in [(1.2, Icons.chair, 'Mostly sitting'), (1.375, Icons.directions_walk, 'Light exercise 1–3 days'),
+          (1.55, Icons.directions_run, 'Moderate 3–5 days'), (1.725, Icons.fitness_center, 'Hard 6–7 days'), (1.9, Icons.bolt, 'Athlete or physical job')])
+          opt(a.$2, a.$3, '', act == a.$1, () => act = a.$1)],
+      _ => [
+        box(context, Column(children: [
+          const Text('Your daily target'),
+          Text('$plan kcal', style: const TextStyle(fontSize: 48, fontWeight: FontWeight.w800, color: green)),
+          Text('Protein ${(plan / 16).round()} g · Carbs ${(plan / 8).round()} g · Fat ${(plan / 36).round()} g'),
+          if (goal != 0) Text('Reach $want kg in about $weeks weeks (an estimate)'),
+        ]))],
+    };
+    return Scaffold(body: SafeArea(child: Padding(padding: const EdgeInsets.all(20), child: Column(children: [
+      Row(children: [
+        IconButton(onPressed: step == 0 ? null : () => go(-1), icon: const Icon(Icons.arrow_back)),
+        Expanded(child: LinearProgressIndicator(value: (step + 1) / 8, minHeight: 8)),
+      ]),
+      Expanded(child: ListView(children: [title(names[step]), ...body])),
+      SizedBox(width: double.infinity, height: 56, child: FilledButton(
+        onPressed: step == 7 ? finish : () => go(1), child: Text(step == 7 ? 'Log my first meal' : 'Continue'))),
+    ]))));
+  }
 }
 
 void foodSheet(BuildContext context, List f, DateTime date, int meal) {
@@ -204,10 +278,11 @@ class _Home extends State<Home> {
     final eaten = total(date, 'kcal'), left = target - eaten;
     final isToday = key(date) == key(DateTime.now());
     final water = (db['water'] ??= {})[key(date)] ?? 0;
-    Widget macro(String n, String f, double goal, Color col) => Expanded(child: Container(
+    Widget macro(String n, String f, double goal, Color col, IconData icon) => Expanded(child: Container(
       margin: const EdgeInsets.all(3), padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(color: col.withAlpha(30), border: Border.all(color: col.withAlpha(100)), borderRadius: BorderRadius.circular(22)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        CircleAvatar(radius: 16, backgroundColor: col, child: Icon(icon, size: 18, color: Colors.white)),
         Text('${total(date, f).round()} g', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
         Text('$n\nof ${goal.round()} g'),
         LinearProgressIndicator(value: (total(date, f) / goal).clamp(0, 1), color: col),
@@ -239,11 +314,30 @@ class _Home extends State<Home> {
         ]))),
       FilledButton.icon(onPressed: scan, icon: const Icon(Icons.qr_code_scanner), label: const Text('Scan a barcode')),
       const SizedBox(height: 10),
-      Row(children: [macro('Protein', 'p', target * .25 / 4, green), macro('Carbs', 'c', target * .5 / 4, amber), macro('Fat', 'f', target * .25 / 9, red)]),
+      Row(children: [macro('Protein', 'p', target * .25 / 4, green, Icons.egg_alt), macro('Carbs', 'c', target * .5 / 4, amber, Icons.grain), macro('Fat', 'f', target * .25 / 9, red, Icons.water_drop)]),
       const SizedBox(height: 14),
+      box(context, Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        title('Add food'),
+        SizedBox(width: double.infinity, child: SegmentedButton<int>(showSelectedIcon: false,
+          segments: [for (var i = 0; i < 4; i++) ButtonSegment(value: i, label: Text(meals[i], maxLines: 1, style: const TextStyle(fontSize: 11)))],
+          selected: {meal}, onSelectionChanged: (v) => setState(() => meal = v.first))),
+        const SizedBox(height: 10),
+        OutlinedButton.icon(onPressed: () => setState(() => tab = 1), icon: const Icon(Icons.search), label: const Text('Search all foods')),
+        Wrap(spacing: 8, children: [
+          for (final e in {for (final l in (db['log'] as Map? ?? {}).values) for (final e in l) e['name']: e}.values.toList().reversed.take(3))
+            ActionChip(label: Text('${e['name']} · ${e['kcal'].round()}'), onPressed: () {
+              (db['log'] ??= {})[key(date)] = [...day(date), {...e, 'meal': meal, 'qty': 1.0}];
+              save();
+              toast('Added to ${meals[meal]}');
+            }),
+        ]),
+      ])),
       box(context, Column(children: [
+        title('Food log'),
         for (var m = 0; m < 4; m++) ...[
           ListTile(contentPadding: EdgeInsets.zero, title: Text(meals[m], style: const TextStyle(fontWeight: FontWeight.bold)),
+            leading: CircleAvatar(backgroundColor: amber, child: Icon(const [Icons.wb_twilight, Icons.wb_sunny, Icons.nightlight, Icons.cookie][m], color: Colors.white)),
+            subtitle: Text('${day(date).where((e) => e['meal'] == m).fold(0.0, (a, e) => a + e['kcal'] * e['qty']).round()} kcal'),
             trailing: Row(mainAxisSize: MainAxisSize.min, children: [
               IconButton(tooltip: 'Save as thali', icon: const Icon(Icons.bookmark_add_outlined),
                 onPressed: day(date).any((e) => e['meal'] == m) ? () {
