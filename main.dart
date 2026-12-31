@@ -29,6 +29,14 @@ const baseFoods = [
   ['Banana, 1 medium', 'Snacks', 105, 1.3, 27, 0.4],
   ['Apple, 1 medium', 'Snacks', 95, 0.5, 25, 0.3],
   ['Egg, boiled, 1', 'Snacks', 78, 6, 0.6, 5],
+  ['Chicken curry, 1 katori', 'Dal & sabzi', 240, 20, 6, 15],
+  ['Fish curry, 1 katori', 'Dal & sabzi', 200, 18, 5, 12],
+  ['Sabzi (mixed veg), 1 katori', 'Dal & sabzi', 150, 4, 15, 8],
+  ['Bhindi sabzi, 1 katori', 'Dal & sabzi', 130, 3, 12, 8],
+  ['Medu vada, 1 piece', 'Breakfast', 135, 4, 14, 7],
+  ['Uttapam, 1', 'Breakfast', 200, 5, 32, 5],
+  ['Naan, plain, 1', 'Roti & rice', 290, 8, 53, 4.6],
+  ['Tandoori roti, 1', 'Roti & rice', 144, 4.7, 29, 0.7],
 ];
 
 late SharedPreferences prefs;
@@ -215,7 +223,7 @@ class _Home extends State<Home> {
   int tab = 0, meal = 0;
   DateTime date = DateTime.now();
   String query = '', cat = 'All';
-  int range = 7;
+  int range = 7, ftab = 0;
   void refresh() => setState(() {});
   @override void initState() { super.initState(); changed.addListener(refresh); }
   @override void dispose() { changed.removeListener(refresh); super.dispose(); }
@@ -372,15 +380,41 @@ class _Home extends State<Home> {
   }
 
   Widget foods() {
-    final all = [...baseFoods, ...(db['mine'] ?? [])];
-    final list = all.where((f) => (cat == 'All' || f[1] == cat) && f[0].toLowerCase().contains(query.toLowerCase()));
+    final veg = db['veg'] == true;
+    final all = ftab == 1 ? [...(db['mine'] ?? [])] : [...baseFoods, ...(db['mine'] ?? [])];
+    final list = all.where((f) => (ftab == 1 || cat == 'All' || f[1] == cat) &&
+      f[0].toLowerCase().contains(query.toLowerCase()) &&
+      !(veg && RegExp(r'\b(egg|chicken|fish|mutton|meat|prawn)', caseSensitive: false).hasMatch(f[0])));
+    const icons = {'Roti & rice': (Icons.rice_bowl, amber), 'Dal & sabzi': (Icons.soup_kitchen, green),
+      'Breakfast': (Icons.breakfast_dining, Color(0xFFD98218)), 'Drinks': (Icons.local_cafe, Color(0xFF2F7FC4)),
+      'Snacks': (Icons.cookie, Color(0xFF8E5BC0)), 'My foods': (Icons.restaurant, red)};
     return ListView(padding: const EdgeInsets.all(16), children: [
       title('Foods'),
-      TextField(onChanged: (v) => setState(() => query = v), decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Search all foods')),
-      SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
-        for (final c in ['All', 'Roti & rice', 'Dal & sabzi', 'Breakfast', 'Drinks', 'Snacks', 'My foods'])
-          Padding(padding: const EdgeInsets.all(4), child: ChoiceChip(label: Text(c), selected: cat == c, onSelected: (_) => setState(() => cat = c)))
-      ])),
+      SegmentedButton<int>(showSelectedIcon: false, segments: const [
+        ButtonSegment(value: 0, label: Text('Foods')), ButtonSegment(value: 1, label: Text('My foods')), ButtonSegment(value: 2, label: Text('My thalis'))],
+        selected: {ftab}, onSelectionChanged: (v) => setState(() { ftab = v.first; query = ''; })),
+      const SizedBox(height: 10),
+      if (ftab == 2) ...[
+        if ((db['thalis'] ?? []).isEmpty) const Padding(padding: EdgeInsets.all(24), child: Text('No thalis yet. On Today, tap the bookmark beside a meal to save one.')),
+      for (final t in (db['thalis'] ?? [])) box(context, ListTile(
+        leading: const Icon(Icons.bookmark), title: Text(t['name']), subtitle: Text('Tap to add to ${meals[meal]}'),
+        trailing: IconButton(icon: const Icon(Icons.close), onPressed: () { db['thalis'].remove(t); save(); }),
+        onTap: () {
+          (db['log'] ??= {})[key(date)] = [...day(date), for (final e in t['items']) {...e, 'meal': meal}];
+          save();
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Added to ${meals[meal]}')));
+        })),
+      ] else ...[
+        TextFormField(key: ValueKey(ftab), initialValue: query, onChanged: (v) => setState(() => query = v),
+          decoration: InputDecoration(prefixIcon: const Icon(Icons.search), hintText: 'Search all foods', filled: true,
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(18), borderSide: BorderSide.none))),
+        if (ftab == 0) SingleChildScrollView(scrollDirection: Axis.horizontal, child: Row(children: [
+          for (final c in ['All', 'Roti & rice', 'Dal & sabzi', 'Breakfast', 'Drinks', 'Snacks'])
+            Padding(padding: const EdgeInsets.all(4), child: ChoiceChip(label: Text(c), selected: cat == c, onSelected: (_) => setState(() => cat = c)))
+        ])),
+        SwitchListTile(title: const Text('Veg only'), subtitle: const Text('Hides egg, meat and fish dishes'), value: veg,
+          onChanged: (v) { db['veg'] = v; save(); }),
+        if (ftab == 1)
       TextButton.icon(onPressed: () async {
         final t = TextEditingController();
         final name = await showDialog<String>(context: context, builder: (c) => AlertDialog(title: const Text('Food name'),
@@ -395,17 +429,12 @@ class _Home extends State<Home> {
         (db['mine'] ??= []).add([name, 'My foods', ...v]);
         save();
       }, icon: const Icon(Icons.add), label: const Text('Add your own food')),
-      for (final t in (db['thalis'] ?? [])) box(context, ListTile(
-        leading: const Icon(Icons.bookmark), title: Text(t['name']), subtitle: Text('Tap to add to ${meals[meal]}'),
-        trailing: IconButton(icon: const Icon(Icons.close), onPressed: () { db['thalis'].remove(t); save(); }),
-        onTap: () {
-          (db['log'] ??= {})[key(date)] = [...day(date), for (final e in t['items']) {...e, 'meal': meal}];
-          save();
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Added to ${meals[meal]}')));
-        })),
-      for (final f in list) box(context, ListTile(contentPadding: EdgeInsets.zero, title: Text('${f[0]}'),
-        subtitle: Text('Protein ${f[3]} g · Carbs ${f[4]} g · Fat ${f[5]} g'), trailing: Text('${f[2]} kcal'),
-        onTap: () => foodSheet(context, f, date, meal))),
+        if (list.isEmpty) const Padding(padding: EdgeInsets.all(24), child: Text('No foods found')),
+        for (final f in list) box(context, ListTile(contentPadding: EdgeInsets.zero,
+          leading: CircleAvatar(backgroundColor: icons[f[1]]?.$2 ?? green, child: Icon(icons[f[1]]?.$1 ?? Icons.restaurant, color: Colors.white)),
+          title: Text('${f[0]}'), subtitle: Text('Protein ${f[3]} g · Carbs ${f[4]} g · Fat ${f[5]} g'), trailing: Text('${f[2]} kcal'),
+          onTap: () => foodSheet(context, f, date, meal))),
+      ],
     ]);
   }
 
