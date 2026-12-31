@@ -16,7 +16,8 @@ jobs:
           mkdir -p lib
           if [ -f main.dart ]; then mv main.dart lib/; fi
           flutter create --platforms=android --project-name plate .
-          sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/><application|' android/app/src/main/AndroidManifest.xml
+          sed -i 's|<application|<uses-permission android:name="android.permission.INTERNET"/><uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/><application|' android/app/src/main/AndroidManifest.xml
+          sed -i 's|</application>|<receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver"/><receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter></receiver></application>|' android/app/src/main/AndroidManifest.xml
           flutter pub get
           echo 'android { lint { checkReleaseBuilds = false } }' >> android/app/build.gradle.kts
           echo 'allprojects { tasks.configureEach { if (name.startsWith("lintVital")) { enabled = false } } }' >> android/build.gradle.kts
@@ -36,6 +37,10 @@ jobs:
               buildTypes { getByName("release") { signingConfig = signingConfigs.getByName("fixed") } }
           }
           GRADLE
+          cat >> android/app/build.gradle.kts <<'DESUGAR'
+          android { compileOptions { isCoreLibraryDesugaringEnabled = true } }
+          dependencies { coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4") }
+          DESUGAR
           flutter build apk --release --build-number=${{ github.run_number }}
       - uses: actions/upload-artifact@v4
         with:
